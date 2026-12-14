@@ -1,0 +1,45 @@
+name: Sync RustDesk and dispatch stable builds
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: dora-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync:
+    if: github.event.repository.fork && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+      - name: Track upstream development separately
+        continue-on-error: true
+        run: |
+          git fetch --no-tags https://github.com/rustdesk/rustdesk.git refs/heads/master
+          git push origin FETCH_HEAD:refs/heads/upstream-master
+      - name: Merge the latest stable release and run the defaults test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(gh api repos/rustdesk/rustdesk/releases/latest --jq 'select(.draft == false and .prerelease == false) | .tag_name')
+          [[ $version =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]
+          tag="dora-$version"
+          if git show-ref --quiet --verify "refs/tags/$tag"; then
+            echo "$tag already dispatched. Re-run its build if needed."
+            exit 0
+          fi
+          git fetch --no-tags https://github.com/rustdesk/rustdesk.git "refs/tags/$version"
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com merge --no-edit FETCH_HEAD
+          bash .github/test-dora-defaults.sh
+          git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
+          # A push by GITHUB_TOKEN cannot start a tag workflow. Dispatch explicitly.
+          gh workflow run dora-release.yml --ref "$GITHUB_REF_NAME" -f version="$version" -f revision="$(git rev-parse HEAD)"

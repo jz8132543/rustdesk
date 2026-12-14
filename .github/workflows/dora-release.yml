@@ -1,0 +1,68 @@
+name: Build and release Dora RustDesk
+run-name: Dora RustDesk ${{ inputs.version }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        required: true
+        type: string
+      revision:
+        required: true
+        type: string
+
+permissions:
+  contents: write
+concurrency:
+  group: dora-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+      - env:
+          VERSION: ${{ inputs.version }}
+          REVISION: ${{ inputs.revision }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $VERSION =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ && $GITHUB_SHA == "$REVISION" ]]
+          test "$(gh api repos/rustdesk/rustdesk/releases/latest --jq .tag_name)" = "$VERSION"
+          git fetch --no-tags https://github.com/rustdesk/rustdesk.git "refs/tags/$VERSION"
+          git merge-base --is-ancestor FETCH_HEAD HEAD
+          bash .github/test-dora-defaults.sh
+          tag="dora-$VERSION"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          else
+            git push origin "HEAD:refs/tags/$tag"
+          fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --prerelease --title "Dora RustDesk $VERSION" \
+              --notes "Unofficial build from rustdesk/rustdesk $VERSION with defaults for rustdesk.dora.im. Relay assigned by the ID server. Packages are not signed by RustDesk."
+          fi
+          test "$(gh release view "$tag" --json isPrerelease --jq .isPrerelease)" = true
+  build:
+    needs: verify
+    uses: ./.github/workflows/flutter-build.yml
+    with:
+      upload-artifact: true
+      upload-tag: dora-${{ inputs.version }}
+      publish-update-metadata: false
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - run: |
+          set -euo pipefail
+          tag="dora-$VERSION"
+          gh release view "$tag" --json assets | jq -e 'any(.assets[]; .size > 0 and (.name | test("\\.(exe|msi|apk|deb|dmg|AppImage)$")))'
+          test "$(gh api repos/rustdesk/rustdesk/releases/latest --jq .tag_name)" = "$VERSION"
+          gh release edit "$tag" --prerelease=false --latest

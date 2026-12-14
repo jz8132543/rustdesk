@@ -2515,7 +2515,33 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
     ThrottledInterval::new(i)
 }
 
+fn apply_dora_defaults(settings: &mut HashMap<String, String>) {
+    // Leave relay-server unset so hbbs can advertise the current relay.
+    for (name, value) in [
+        ("custom-rendezvous-server", "rustdesk.dora.im:21116"),
+        ("api-server", "https://rustdesk.dora.im"),
+        ("key", "SInM/c6qB8/sDmrdG8kbZV++sA0cKaP2mV3ijNRZIFE="),
+    ] {
+        settings.entry(name.into()).or_insert_with(|| value.into());
+    }
+}
+
+#[test]
+fn dora_defaults_preserve_overrides_and_relay_discovery() {
+    let mut settings = HashMap::new();
+    apply_dora_defaults(&mut settings);
+    assert_eq!(settings.len(), 3);
+    assert_eq!(settings["custom-rendezvous-server"], "rustdesk.dora.im:21116");
+    assert_eq!(settings["api-server"], "https://rustdesk.dora.im");
+    assert_eq!(settings["key"], "SInM/c6qB8/sDmrdG8kbZV++sA0cKaP2mV3ijNRZIFE=");
+    assert!(!settings.contains_key("relay-server"));
+    settings.insert("api-server".into(), "https://example.org".into());
+    apply_dora_defaults(&mut settings);
+    assert_eq!(settings["api-server"], "https://example.org");
+}
+
 pub fn load_custom_client() {
+    apply_dora_defaults(&mut config::DEFAULT_SETTINGS.write().unwrap());
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());
