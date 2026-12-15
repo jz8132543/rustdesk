@@ -1752,7 +1752,18 @@ jobs:
           echo "GRADLE_USER_HOME=$gradle_home" >> "$GITHUB_ENV"
           echo 'org.gradle.jvmargs=-Xmx2g' > "$gradle_home/gradle.properties"
           cat > "$gradle_home/init.d/dora.gradle" <<'GRADLE'
+          // Maven Central rate-limits shared runner addresses. Apply to the
+          // Flutter Gradle plugin's included build as well as the Android app.
+          def mirrorCentral = { repos ->
+              repos.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).all { repo ->
+                  if (repo.url?.host == 'repo.maven.apache.org') {
+                      repo.setUrl('https://maven-central.storage-download.googleapis.com/maven2/')
+                  }
+              }
+          }
           allprojects { project ->
+              mirrorCentral(project.repositories)
+              mirrorCentral(project.buildscript.repositories)
               project.pluginManager.withPlugin('com.android.application') {
                   project.androidComponents.finalizeDsl { android ->
                       android.buildTypes.release.signingConfig = android.signingConfigs.debug
