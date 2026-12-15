@@ -3634,6 +3634,21 @@ Future<bool> setServerConfig(
   config.relayServer = removeEndSlash(config.relayServer.trim());
   config.apiServer = removeEndSlash(config.apiServer.trim());
   config.key = config.key.trim();
+  // Dora's relay is exposed on the alternate HTTPS port. An empty Relay field
+  // would overwrite the packaged WSS endpoint, then upstream normalizes the
+  // advertised cu:50569 host to unreachable port 443.
+  if (config.relayServer.isEmpty && config.idServer.contains('rustdesk.dora.im')) {
+    config.relayServer = 'wss://cu.dora.im:50569/ws/relay';
+  }
+  if (config.key.isEmpty && config.idServer.contains('rustdesk.dora.im')) {
+    config.key = 'SInM/c6qB8/sDmrdG8kbZV++sA0cKaP2mV3ijNRZIFE=';
+  }
+  if (config.idServer.contains('rustdesk.dora.im')) {
+    await mainSetBoolOption(kOptionAllowWebSocket, true);
+    if (config.apiServer.isEmpty) {
+      config.apiServer = 'https://rustdesk.dora.im';
+    }
+  }
   if (controllers != null) {
     controllers[0].text = config.idServer;
     controllers[1].text = config.relayServer;
