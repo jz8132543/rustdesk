@@ -2516,10 +2516,15 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 }
 
 fn apply_dora_defaults(settings: &mut HashMap<String, String>) {
-    // Leave relay-server unset so hbbs can advertise the current relay.
+    // check_ws preserves an explicit WSS URI. The global websocket-port would
+    // also move the ID endpoint away from 443.
     for (name, value) in [
         ("custom-rendezvous-server", "rustdesk.dora.im:21116"),
         ("api-server", "https://rustdesk.dora.im"),
+        ("relay-server", "wss://cu.dora.im:50569/ws/relay"),
+        ("allow-websocket", "Y"),
+        ("allow-insecure-tls-fallback", "N"),
+        ("disable-udp", "Y"),
         ("key", "SInM/c6qB8/sDmrdG8kbZV++sA0cKaP2mV3ijNRZIFE="),
     ] {
         settings.entry(name.into()).or_insert_with(|| value.into());
@@ -2527,14 +2532,17 @@ fn apply_dora_defaults(settings: &mut HashMap<String, String>) {
 }
 
 #[test]
-fn dora_defaults_preserve_overrides_and_relay_discovery() {
+fn dora_defaults_preserve_overrides_and_use_wss() {
     let mut settings = HashMap::new();
     apply_dora_defaults(&mut settings);
-    assert_eq!(settings.len(), 3);
+    assert_eq!(settings["allow-websocket"], "Y");
+    assert_eq!(settings["allow-insecure-tls-fallback"], "N");
+    assert_eq!(settings["disable-udp"], "Y");
     assert_eq!(settings["custom-rendezvous-server"], "rustdesk.dora.im:21116");
     assert_eq!(settings["api-server"], "https://rustdesk.dora.im");
     assert_eq!(settings["key"], "SInM/c6qB8/sDmrdG8kbZV++sA0cKaP2mV3ijNRZIFE=");
-    assert!(!settings.contains_key("relay-server"));
+    assert_eq!(settings["relay-server"], "wss://cu.dora.im:50569/ws/relay");
+    assert!(!settings.contains_key("websocket-port"));
     settings.insert("api-server".into(), "https://example.org".into());
     apply_dora_defaults(&mut settings);
     assert_eq!(settings["api-server"], "https://example.org");
@@ -2542,6 +2550,12 @@ fn dora_defaults_preserve_overrides_and_relay_discovery() {
 
 pub fn load_custom_client() {
     apply_dora_defaults(&mut config::DEFAULT_SETTINGS.write().unwrap());
+    {
+        let mut local = config::DEFAULT_LOCAL_SETTINGS.write().unwrap();
+        for name in ["enable-webrtc", "enable-udp-punch", "enable-ipv6-punch"] {
+            local.entry(name.into()).or_insert_with(|| "N".into());
+        }
+    }
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());

@@ -18,12 +18,16 @@ concurrency:
 
 jobs:
   verify:
+    if: github.event.repository.fork && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           fetch-depth: 0
-      - env:
+      - id: release
+        env:
           VERSION: ${{ inputs.version }}
           REVISION: ${{ inputs.revision }}
           GH_TOKEN: ${{ github.token }}
@@ -35,6 +39,11 @@ jobs:
           git merge-base --is-ancestor FETCH_HEAD HEAD
           bash .github/test-dora-defaults.sh
           tag="dora-$VERSION"
+          if git show-ref --verify --quiet "refs/tags/$tag" && [[ $(git rev-parse "$tag^{commit}") != "$GITHUB_SHA" ]]; then
+            test "$(gh release view "$tag" --json isPrerelease --jq .isPrerelease)" = true
+            tag="$tag-${GITHUB_SHA:0:12}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if git show-ref --verify --quiet "refs/tags/$tag"; then
             test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
           else
@@ -42,27 +51,30 @@ jobs:
           fi
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --verify-tag --prerelease --title "Dora RustDesk $VERSION" \
-              --notes "Unofficial build from rustdesk/rustdesk $VERSION with defaults for rustdesk.dora.im. Relay assigned by the ID server. Packages are not signed by RustDesk."
+              --notes "Unofficial build from rustdesk/rustdesk $VERSION. Defaults to HTTPS and WSS on rustdesk.dora.im:443 with relay wss://cu.dora.im:50569/ws/relay. Existing settings take precedence. Windows x64 EXE/MSI are unsigned. Android ARM64 uses a temporary debug signature. A different signing key may require uninstalling the existing app, which can erase its data."
           fi
           test "$(gh release view "$tag" --json isPrerelease --jq .isPrerelease)" = true
   build:
     needs: verify
     uses: ./.github/workflows/flutter-build.yml
     with:
+      dora-only: true
       upload-artifact: true
-      upload-tag: dora-${{ inputs.version }}
+      upload-tag: ${{ needs.verify.outputs.tag }}
       publish-update-metadata: false
   publish:
-    needs: build
+    needs: [verify, build]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.verify.outputs.tag }}
       VERSION: ${{ inputs.version }}
     steps:
       - run: |
           set -euo pipefail
-          tag="dora-$VERSION"
-          gh release view "$tag" --json assets | jq -e 'any(.assets[]; .size > 0 and (.name | test("\\.(exe|msi|apk|deb|dmg|AppImage)$")))'
+          gh release view "$TAG" --json assets | jq -e --arg prefix "rustdesk-${VERSION#v}-" '
+            (.assets | all(.size > 0 and .state == "uploaded")) and
+            ([.assets[].name] | sort) == (["x86_64.exe", "x86_64.msi", "aarch64.apk"] | map($prefix + .) | sort)'
           test "$(gh api repos/rustdesk/rustdesk/releases/latest --jq .tag_name)" = "$VERSION"
-          gh release edit "$tag" --prerelease=false --latest
+          gh release edit "$TAG" --prerelease=false --latest

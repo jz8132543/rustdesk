@@ -5,6 +5,9 @@ name: Build flutter-rust-bridge
 on:
   workflow_call:
     inputs:
+      dora-only:
+        type: boolean
+        default: false
       # false for builds that publish: see the note above `jobs:` in flutter-build.yml.
       use-cache:
         type: boolean
@@ -32,16 +35,12 @@ jobs:
               flutter-version: "3.22.3",
               artifact-name: "bridge-artifact",
             }
-          # Dedicated bridge for the Flutter 3.44 builds (Windows/macOS arm64, Linux riscv64); runs in parallel.
-          # Its lock comes from .github/patches/flutter_3.44_pubspec.lock.diff (see the header of
-          # apply_flutter_3.44_source_patches.sh before changing flutter-version).
-          - {
-              target: x86_64-unknown-linux-gnu,
-              os: ubuntu-22.04,
-              extra-build-args: "",
-              flutter-version: "3.44.9",
-              artifact-name: "bridge-artifact-flutter-3.44",
-            }
+        # Only Windows/macOS arm64 and Linux riscv64 need the separate 3.44 bridge.
+        include: >-
+          ${{ fromJSON(inputs.dora-only && '[]' || '[
+            {"job":{"target":"x86_64-unknown-linux-gnu","os":"ubuntu-22.04","extra-build-args":"",
+                    "flutter-version":"3.44.9","artifact-name":"bridge-artifact-flutter-3.44"}}
+          ]') }}
     steps:
       - name: Checkout source code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -94,7 +93,8 @@ jobs:
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: "stable"
-          flutter-version: ${{ matrix.job.flutter-version }}
+          # Dora uses the SDK matching the committed pubspec and lock without patching either.
+          flutter-version: ${{ inputs.dora-only && '3.24.5' || matrix.job.flutter-version }}
           cache: ${{ inputs.use-cache }}
 
       - name: Install flutter rust bridge deps
@@ -102,7 +102,9 @@ jobs:
         run: |
           cargo install cargo-expand --version ${{ env.CARGO_EXPAND_VERSION }} --locked
           cargo install flutter_rust_bridge_codegen --version ${{ env.FLUTTER_RUST_BRIDGE_VERSION }} --features "uuid" --locked
-          if [[ "${{ matrix.job.flutter-version }}" == "3.22.3" ]]; then
+          if [[ '${{ inputs.dora-only }}' == true ]]; then
+            flutter --version
+          elif [[ "${{ matrix.job.flutter-version }}" == "3.22.3" ]]; then
             # Default Flutter 3.22.3: extended_text 14 needs a newer Dart, so downgrade for resolution.
             sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
             # The entries Flutter 3.22.3 with that downgrade resolves differently (mostly packages its
